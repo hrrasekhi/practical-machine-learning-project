@@ -1,0 +1,167 @@
+---
+title: "index"
+author: "Hamidreza Rasekhi"
+date: "2025-12-27"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, message = FALSE, warning = FALSE)
+set.seed(42)
+```
+
+
+## Overview
+The goal of this project is to predict the manner in which participants performed an exercise (the `classe` variable) using wearable sensor data.
+
+## Data
+Training and test data are loaded from the course website.
+
+## Step 1: Load libraries
+
+```{r}
+library(caret)
+library(e1071)
+library(randomForest)
+library(dplyr)
+```
+
+## Step 2: Load data
+
+```{r}
+train_url <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-training.csv"
+test_url  <- "https://d396qusza40orc.cloudfront.net/predmachlearn/pml-testing.csv"
+
+train_raw <- read.csv(train_url, na.strings = c("NA", "#DIV/0!", ""))
+test_raw  <- read.csv(test_url,  na.strings = c("NA", "#DIV/0!", ""))
+```
+
+## Step 3: Remove columns with too many NAs
+
+```{r}
+na_ratio <- colMeans(is.na(train_raw))
+keep_cols <- na_ratio < 0.60
+
+train_1 <- train_raw[, keep_cols]
+test_1  <- test_raw[, keep_cols]
+```
+
+## Step 4: Remove near-zero variance predictors
+
+```{r}
+nzv <- nearZeroVar(train_1)
+
+train_2 <- train_1[, -nzv]
+test_2  <- test_1[,  -nzv]
+```
+
+## Step 5: Remove ID and timestamp columns
+
+```{r}
+drop_cols <- c(
+  "X", "user_name",
+  "raw_timestamp_part_1", "raw_timestamp_part_2",
+  "cvtd_timestamp", "new_window", "num_window"
+)
+
+drop_cols <- intersect(drop_cols, names(train_2))
+
+train_final <- train_2 %>% select(-all_of(drop_cols))
+test_final  <- test_2  %>% select(-all_of(drop_cols))
+```
+
+## Step 6: Align predictors between train and test
+
+```{r}
+predictors <- setdiff(names(train_final), "classe")
+
+train_final <- train_final[, c(predictors, "classe")]
+test_final  <- test_final[, predictors]
+```
+
+
+```{r make_types_consistent}
+# Ensure target is factor
+train_final$classe <- factor(train_final$classe)
+
+# Convert character predictors to factors (train)
+char_cols <- names(train_final)[sapply(train_final, is.character)]
+char_cols <- setdiff(char_cols, "classe")
+for (nm in char_cols) train_final[[nm]] <- factor(train_final[[nm]])
+
+# Convert character predictors to factors (test)
+char_cols_test <- names(test_final)[sapply(test_final, is.character)]
+for (nm in char_cols_test) test_final[[nm]] <- factor(test_final[[nm]])
+
+# Align factor levels between train and test
+factor_cols <- names(train_final)[sapply(train_final, is.factor)]
+factor_cols <- setdiff(factor_cols, "classe")
+for (nm in factor_cols) {
+  if (nm %in% names(test_final)) {
+    test_final[[nm]] <- factor(test_final[[nm]], levels = levels(train_final[[nm]]))
+  }
+}
+```
+
+## Step 7: Train / validation split
+
+```{r}
+inTrain <- createDataPartition(train_final$classe, p = 0.7, list = FALSE)
+
+training   <- train_final[inTrain, ]
+validation <- train_final[-inTrain, ]
+```
+
+## Step 8: Random Forest with cross-validation
+
+```{r}
+rf_model <- randomForest(
+  classe ~ .,
+  data = training,
+  ntree = 200,
+  importance = TRUE
+)
+rf_model
+```
+
+## Step 9: Validation performance
+
+```{r}
+val_pred <- predict(rf_model, validation)
+
+# Force same factor levels
+validation$classe <- factor(validation$classe)
+val_pred <- factor(val_pred, levels = levels(validation$classe))
+
+cm <- confusionMatrix(val_pred, validation$classe)
+cm
+```
+
+**Out-of-sample error:**
+
+1 - confusionMatrix(val_pred, validation$classe)$overall["Accuracy"]
+
+## Step 10: Final model and test predictions
+
+```{r}
+```{r final_model}
+rf_final <- randomForest(
+  classe ~ .,
+  data = train_final,
+  ntree = 300,
+  importance = TRUE
+)
+
+test_pred <- predict(rf_final, test_final)
+test_pred
+```
+
+## Step 11: Save predictions
+
+```{r}
+write.csv(
+  data.frame(problem_id = 1:20, classe = test_pred),
+  "predictions.csv",
+  row.names = FALSE
+)
+```
